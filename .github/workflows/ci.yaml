@@ -15,12 +15,26 @@ jobs:
     uses: ./.github/workflows/build.yaml
     secrets: inherit
 
-  release:
+  publish:
     needs: [build]
     if: github.event.inputs.release != ''
-    runs-on: windows-latest
-    permissions:
-      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            runtime: win-arm64
+            executable: pn.exe
+            asset: pn-windows-arm64.exe
+          - os: ubuntu-latest
+            runtime: linux-x64
+            executable: pn
+            asset: pn-linux-x64
+          - os: ubuntu-latest
+            runtime: linux-arm64
+            executable: pn
+            asset: pn-linux-arm64
+    runs-on: ${{ matrix.os }}
 
     steps:
       - uses: actions/checkout@v4
@@ -35,12 +49,35 @@ jobs:
         run: |
           dotnet publish pn.csproj `
             -c Release `
-            -r win-x64 `
+            -r ${{ matrix.runtime }} `
             -o output
+          Move-Item `
+            (Join-Path output '${{ matrix.executable }}') `
+            (Join-Path output '${{ matrix.asset }}')
 
-      - name: Upload release asset
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.runtime }}
+          path: output/${{ matrix.asset }}
+          if-no-files-found: error
+
+  release:
+    needs: [publish]
+    if: github.event.inputs.release != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: output
+          merge-multiple: true
+
+      - name: Upload release assets
         uses: softprops/action-gh-release@v2
         with:
           tag_name: "latest"
-          files: |
-            output/pn.exe
+          files: output/*
